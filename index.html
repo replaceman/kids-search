@@ -706,6 +706,7 @@ function showScreen(on, note) {
 }
 function setPaused(p) {
   $("pp").textContent = p ? "다시 듣기" : "잠깐 멈추기";
+  try { if ("mediaSession" in navigator) navigator.mediaSession.playbackState = p ? "paused" : "playing"; } catch (e) {}
   $("cover").classList.toggle("paused", p);
 }
 // 플레이어는 페이지를 열 때 미리 하나 만들어 둠. 누르는 순간 바로 재생 명령을 보내야 휴대폰에서도 막히지 않음
@@ -884,6 +885,8 @@ function play(v) {
   document.body.classList.add("playing");
   showScreen(false); setPaused(false);
   $("peek").hidden = isFile(v);
+  userPaused = false;
+  setMediaInfo(v);
   markPlaying();
   if (isFile(v) || isVimeo(v)) { startSong(v); return; }   // 파일·Vimeo는 바로 재생
   if (kidReady) startSong(v);       // 누른 그 순간에 바로 재생
@@ -906,6 +909,8 @@ function stop() {
   pauseVimeo();
   needTap(false);
   playingId = "";
+  userPaused = false;
+  setMediaInfo(null);
   $("dock").classList.add("off");
   $("dock").setAttribute("aria-hidden", "true");
   document.body.classList.remove("playing"); markPlaying();
@@ -924,6 +929,50 @@ function startFileResume() {
   if (pr && pr.catch) pr.catch(() => {});
 }
 $("peek").addEventListener("click", () => showScreen(!screenOn));
+
+/* ---------- 창을 내려도 계속 듣기 ---------- */
+// 직접 '잠깐 멈추기'를 누른 경우만 멈춘 채로 두고, 브라우저가 창을 내리며 멈춘 경우는 다시 틀어 봄
+let userPaused = false;
+$("pp").addEventListener("click", () => { userPaused = $("pp").textContent.includes("멈추기"); });
+function resumeCurrent() {
+  if (!curSong) return;
+  if (isFile(curSong)) { const pr = kidAudio.play(); if (pr && pr.catch) pr.catch(() => {}); }
+  else if (isVimeo(curSong)) { if (kidVimeo) kidVimeo.play().catch(() => {}); }
+  else if (kidReady) {
+    try { if (kidPlayer.getPlayerState() !== YT.PlayerState.PLAYING) kidPlayer.playVideo(); } catch (e) {}
+  }
+}
+function pauseCurrent() {
+  if (!curSong) return;
+  if (isFile(curSong)) kidAudio.pause();
+  else if (isVimeo(curSong)) pauseVimeo();
+  else if (kidReady) { try { kidPlayer.pauseVideo(); } catch (e) {} }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "hidden" || !curSong) return;
+  [400, 1200, 3000].forEach(ms => setTimeout(() => {
+    if (document.visibilityState === "hidden" && curSong && !userPaused) resumeCurrent();
+  }, ms));
+});
+// 잠금화면·제어센터에 노래 이름과 재생/멈춤 버튼
+function setMediaInfo(v) {
+  if (!("mediaSession" in navigator)) return;
+  try {
+    if (!v) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = "none"; return; }
+    const art = v.id ? `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`
+      : v.drive ? `https://drive.google.com/thumbnail?id=${v.drive}&sz=w512` : v.thumb || "";
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: v.title, artist: "궁금해 검색",
+      artwork: art ? [{ src: art, sizes: "480x360", type: "image/jpeg" }] : [],
+    });
+  } catch (e) {}
+}
+if ("mediaSession" in navigator) {
+  const on = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch (e) {} };
+  on("play", () => { userPaused = false; resumeCurrent(); });
+  on("pause", () => { userPaused = true; pauseCurrent(); });
+  on("stop", () => stop());
+}
 $("rep").addEventListener("click", () => {
   repeatOn = !repeatOn;
   renderRepeat();
