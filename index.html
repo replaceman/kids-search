@@ -681,9 +681,22 @@ function songEnded() {
   const now = Date.now();
   if (now - lastEnded < 1500) return;   // 끝 신호가 여러 번 와도 한 번만
   lastEnded = now;
-  if (repeatOn && curSong && (kidReady || isFile(curSong) || isVimeo(curSong))) startSong(curSong);
-  else stop();
+  if (!repeatOn || !curSong) { stop(); return; }
+  if (!isFile(curSong) && !isVimeo(curSong)) {
+    // 같은 영상 안에서 정해 둔 시작 시간으로 되감기
+    if (!kidReady) { stop(); return; }
+    try { kidPlayer.seekTo(curSong.start || 0, true); kidPlayer.playVideo(); } catch (e) { startSong(curSong); }
+    return;
+  }
+  startSong(curSong);
 }
+// 유튜브 노래의 끝 시간 지켜보기
+setInterval(() => {
+  if (!curSong || isFile(curSong) || isVimeo(curSong) || !curSong.end || !kidReady) return;
+  try {
+    if (kidPlayer.getPlayerState() === YT.PlayerState.PLAYING && kidPlayer.getCurrentTime() >= curSong.end) songEnded();
+  } catch (e) {}
+}, 250);
 // 화면은 그림으로 덮고 소리만. 광고 건너뛰기나 재생이 막혔을 땐 '화면 보기'로 열 수 있음
 function needTap(on) {
   $("dock").classList.toggle("tap", on);
@@ -867,7 +880,6 @@ function startSong(v) {
   }
   stopFile();
   const opts = { videoId: v.id, startSeconds: v.start || 0 };
-  if (v.end) opts.endSeconds = v.end;
   try { kidPlayer.unMute(); } catch (e) {}
   kidPlayer.loadVideoById(opts);
   try { kidPlayer.playVideo(); } catch (e) {}
